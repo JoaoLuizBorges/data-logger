@@ -1,5 +1,5 @@
 
-# DATA LOGGER
+# Data Logger
 
 Firmware desenvolvido para **armazenamento e registro de dados** em cartão SD, utilizando um microcontrolador STM32 como parte do desenvolvimento do sistema de aquisição e telemetria do robô *Teiú*.
 
