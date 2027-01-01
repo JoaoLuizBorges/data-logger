@@ -23,8 +23,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <string.h>
 #include <stdio.h>
+
 #include "logger.h"
+#include "gnss.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,27 +47,26 @@
 
 /* Private variables ---------------------------------------------------------*/
 SPI_HandleTypeDef hspi1;
+DMA_HandleTypeDef hdma_spi1_rx;
+DMA_HandleTypeDef hdma_spi1_tx;
 
+UART_HandleTypeDef huart5;
 UART_HandleTypeDef huart2;
+DMA_HandleTypeDef hdma_uart5_rx;
 
-/* Definitions for defaultTask */
-osThreadId_t defaultTaskHandle;
-const osThreadAttr_t defaultTask_attributes = {
-  .name = "defaultTask",
-  .stack_size = 128 * 4,
-  .priority = (osPriority_t) osPriorityNormal,
+/* Definitions for GNSS */
+osThreadId_t GNSSHandle;
+const osThreadAttr_t GNSS_attributes = {
+  .name = "GNSS",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityBelowNormal,
 };
 /* Definitions for DataLogger */
 osThreadId_t DataLoggerHandle;
 const osThreadAttr_t DataLogger_attributes = {
   .name = "DataLogger",
-  .stack_size = 128 * 4,
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityBelowNormal,
-};
-/* Definitions for loggerQueue */
-osMessageQueueId_t loggerQueueHandle;
-const osMessageQueueAttr_t loggerQueue_attributes = {
-  .name = "loggerQueue"
 };
 /* USER CODE BEGIN PV */
 
@@ -73,9 +75,11 @@ const osMessageQueueAttr_t loggerQueue_attributes = {
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_DMA_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_UART5_Init(void);
 static void MX_SPI1_Init(void);
-void StartDefaultTask(void *argument);
+void GNSS_Task(void *argument);
 void DataLoggerTask(void *argument);
 
 /* USER CODE BEGIN PFP */
@@ -116,7 +120,9 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
   MX_USART2_UART_Init();
+  MX_UART5_Init();
   MX_SPI1_Init();
   MX_FATFS_Init();
   /* USER CODE BEGIN 2 */
@@ -138,17 +144,13 @@ int main(void)
   /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
 
-  /* Create the queue(s) */
-  /* creation of loggerQueue */
-  loggerQueueHandle = osMessageQueueNew (16, sizeof(uint16_t), &loggerQueue_attributes);
-
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+  /* creation of GNSS */
+  GNSSHandle = osThreadNew(GNSS_Task, NULL, &GNSS_attributes);
 
   /* creation of DataLogger */
   DataLoggerHandle = osThreadNew(DataLoggerTask, NULL, &DataLogger_attributes);
@@ -263,6 +265,39 @@ static void MX_SPI1_Init(void)
 }
 
 /**
+  * @brief UART5 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_UART5_Init(void)
+{
+
+  /* USER CODE BEGIN UART5_Init 0 */
+
+  /* USER CODE END UART5_Init 0 */
+
+  /* USER CODE BEGIN UART5_Init 1 */
+
+  /* USER CODE END UART5_Init 1 */
+  huart5.Instance = UART5;
+  huart5.Init.BaudRate = 9600;
+  huart5.Init.WordLength = UART_WORDLENGTH_8B;
+  huart5.Init.StopBits = UART_STOPBITS_1;
+  huart5.Init.Parity = UART_PARITY_NONE;
+  huart5.Init.Mode = UART_MODE_TX_RX;
+  huart5.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart5.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart5) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN UART5_Init 2 */
+
+  /* USER CODE END UART5_Init 2 */
+
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -296,6 +331,29 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
+  * Enable DMA controller clock
+  */
+static void MX_DMA_Init(void)
+{
+
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA1_CLK_ENABLE();
+  __HAL_RCC_DMA2_CLK_ENABLE();
+
+  /* DMA interrupt init */
+  /* DMA1_Stream0_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Stream0_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream0_IRQn);
+  /* DMA2_Stream0_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream0_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream0_IRQn);
+  /* DMA2_Stream3_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream3_IRQn);
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -311,6 +369,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOH_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOD_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
@@ -342,21 +401,25 @@ int __io_putchar(int ch) {
 	HAL_UART_Transmit(&huart2,(uint8_t*)&ch,1,0xFFFF);
 	return ch;
 }
+
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDefaultTask */
+/* USER CODE BEGIN Header_GNSS_Task */
 /**
-  * @brief  Function implementing the defaultTask thread.
+  * @brief  Function implementing the GNSS thread.
   * @param  argument: Not used
   * @retval None
   */
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
+/* USER CODE END Header_GNSS_Task */
+void GNSS_Task(void *argument)
 {
   /* USER CODE BEGIN 5 */
+  gnss_init();
   /* Infinite loop */
   for(;;)
   {
+
+	gnss_process();
     osDelay(1);
   }
   /* USER CODE END 5 */
@@ -372,32 +435,40 @@ void StartDefaultTask(void *argument)
 void DataLoggerTask(void *argument)
 {
   /* USER CODE BEGIN DataLoggerTask */
+  //  uint32_t counter = 0;
+  gnss_data_t data;
 
-  uint32_t counter = 0;
+  char buffer[200];
 
-	while(!Logger_Open()) {
-		osDelay(1000);
-	}
-
+  while(!Logger_Open()) {
+      osDelay(1000);
+  }
   /* Infinite loop */
   for(;;) {
 
-	  char buffer[100];
+	  gnss_get_data(&data);
 
-	  snprintf(
-		  buffer,
-		  sizeof(buffer),
+	  if(data.valid) {
 
-		  "TEST,%lu\r\n",
-		  counter++
-	  );
+		  snprintf(buffer,
+				   sizeof(buffer),
+				   "%02u%02u%02u-%02u%02u%02u,%.6f,%.6f,%.2f\r\n",
+				   data.year,
+				   data.month,
+				   data.day,
+				   data.hour,
+				   data.minute,
+				   data.second,
+				   data.latitude,
+				   data.longitude,
+				   data.altitude);
 
-	  if(Logger_Write(buffer)) {
-//		  printf("SD: escrita OK\r\n");
-	  } else {
-//		  printf("SD: erro escrita\r\n");
+		  if(Logger_Write(buffer)) {
+			  printf("SD: escrita OK\r\n");
+		  } else {
+			  printf("SD: erro escrita\r\n");
+		  }
 	  }
-
 	  osDelay(1000);
   }
   /* USER CODE END DataLoggerTask */
